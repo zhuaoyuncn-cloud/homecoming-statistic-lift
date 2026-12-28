@@ -256,11 +256,12 @@ def review_student(target, row, columns, destination, counselor=None):
     elif phone.data_type == "n":
         phone.number_format = "0"
 
+    if kind in EXEMPT_TYPES:
+        return kind, issues
     for field in DATE_FIELDS:
         cell = target.cell(row, columns[field])
         if not label(cell.value):
-            if kind != "留校":
-                issues[field] = "未填" if kind else "未填（类型待确认）"
+            issues[field] = "未填" if kind else "未填（类型待确认）"
         elif not format_date(cell):
             issues[field] = "日期须为某月某日"
     return kind, issues
@@ -476,7 +477,8 @@ def merge_workbooks(paths, template_path=None):
                     if not isinstance(cell, MergedCell):
                         cell.value = None
                         cell.hyperlink = None
-            elif kind:
+                continue
+            if kind:
                 blanks = [
                     field for field, column in destination.items()
                     if not label(total.cell(target_row, column).value)
