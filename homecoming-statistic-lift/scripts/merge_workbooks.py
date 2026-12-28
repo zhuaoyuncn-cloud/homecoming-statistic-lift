@@ -39,7 +39,7 @@ DESTINATION_LABELS = {
     "具体地址": "具体地址",
     "详细地址": "具体地址",
 }
-EXEMPT_TYPES = {"回家", "留校"}
+EXEMPT_TYPES = {"留校"}
 DATE_FIELDS = ("离校时间", "拟返校时间")
 CHECK_FIELDS = ("联系方式", *DATE_FIELDS, "辅导员")
 FONT_NAME = "仿宋_GB2312"
@@ -470,13 +470,13 @@ def merge_workbooks(paths, template_path=None):
             record = {"序号": serial, "班级": class_name, "姓名": name, "类型": kind}
             if issues:
                 other_issues.append({**record, "问题": issues})
-            if kind == "回家":
+            if kind in EXEMPT_TYPES:
                 for column in destination.values():
                     cell = total.cell(target_row, column)
                     if not isinstance(cell, MergedCell):
                         cell.value = None
                         cell.hyperlink = None
-            elif kind and kind not in EXEMPT_TYPES:
+            elif kind:
                 blanks = [
                     field for field, column in destination.items()
                     if not label(total.cell(target_row, column).value)
