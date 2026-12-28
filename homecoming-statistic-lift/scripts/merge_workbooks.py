@@ -13,8 +13,8 @@ from openpyxl import load_workbook
 from openpyxl.cell.cell import MergedCell
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.styles import Border, Side
+from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
-from openpyxl.worksheet.cell_range import CellRange
 from openpyxl.worksheet.worksheet import Worksheet
 
 
@@ -274,22 +274,16 @@ def column_layout(sheet):
     )
 
 
-def paste_template(template, total, header_row, last_row, width, extra_id):
+def paste_template(template, total, header_row, last_row, width, cols):
     for row in range(1, last_row + 1):
         dim = template.row_dimensions.get(row)
         if dim is not None:
             total.row_dimensions[row].height = dim.height
-        for col in range(1, width + 1):
+        for col, target_col in cols.items():
             source = template.cell(row, col)
-            target = total.cell(row, col)
+            target = total.cell(row, target_col)
             if not isinstance(source, MergedCell):
                 copy_cell(source, target)
-            format_cell(target)
-        if extra_id:
-            target = total.cell(row, width + 1)
-            if row == header_row:
-                copy_cell(template.cell(row, width), target)
-                target.value = "学号"
             format_cell(target)
 
     for merged in template.merged_cells.ranges:
@@ -297,12 +291,19 @@ def paste_template(template, total, header_row, last_row, width, extra_id):
             continue
         if merged.max_row > last_row or merged.max_col > width:
             raise ValueError("模板的合并单元格跨出标题、表头或示例区域，请用 Excel 或 WPS 处理")
-        bounds = CellRange(str(merged))
-        if extra_id and bounds.max_row < header_row and bounds.min_col == 1 and bounds.max_col == width:
-            bounds.max_col += 1
-        total.merge_cells(str(bounds))
-    if extra_id:
-        total.merge_cells(start_row=header_row, start_column=width + 1, end_row=header_row + 1, end_column=width + 1)
+        target_cols = [cols[col] for col in range(merged.min_col, merged.max_col + 1) if col in cols]
+        if not target_cols:
+            continue
+        # Keep a title anchored in the removed column when its merge spans the rest of the table.
+        if merged.min_col not in cols and merged.max_row < header_row:
+            source = template.cell(merged.min_row, merged.min_col)
+            target = total.cell(merged.min_row, target_cols[0])
+            copy_cell(source, target)
+            format_cell(target)
+        total.merge_cells(
+            start_row=merged.min_row, end_row=merged.max_row,
+            start_column=target_cols[0], end_column=target_cols[-1],
+        )
 
 
 def copy_example_dates(first, total, example_rows, columns):
@@ -329,10 +330,11 @@ def copy_example_dates(first, total, example_rows, columns):
 def paste_students(registration, total, rows, fields, width, font_size):
     source = registration.sheet
     source_fields = registration.columns | registration.destination
-    cols = {col: fields[field] for field, col in source_fields.items() if field != "假期去向"}
+    id_col = source_fields.get("学号")
+    cols = {col: fields[field] for field, col in source_fields.items() if field not in ("假期去向", "学号")}
     for old_row, new_row in rows.items():
         for cell in source[old_row]:
-            if isinstance(cell, MergedCell):
+            if isinstance(cell, MergedCell) or cell.column == id_col:
                 continue
             if cell.column in cols:
                 copy_cell(cell, total.cell(new_row, cols[cell.column]))
@@ -341,7 +343,7 @@ def paste_students(registration, total, rows, fields, width, font_size):
         for col in range(1, width + 1):
             cell = total.cell(new_row, col)
             format_cell(cell, font_size)
-            if cell.column in (fields.get("学号"), fields["具体地址"]) and isinstance(cell.value, (str, CellRichText)):
+            if cell.column == fields["具体地址"] and isinstance(cell.value, (str, CellRichText)):
                 alignment = copy(cell.alignment)
                 alignment.wrap_text = False
                 alignment.shrink_to_fit = True
@@ -349,7 +351,7 @@ def paste_students(registration, total, rows, fields, width, font_size):
 
     for merged in source.merged_cells.ranges:
         old_rows = range(merged.min_row, merged.max_row + 1)
-        if not any(row in rows for row in old_rows):
+        if merged.min_col == merged.max_col == id_col or not any(row in rows for row in old_rows):
             continue
         target_rows = [rows[row] for row in old_rows if row in rows]
         target_cols = [cols[col] for col in range(merged.min_col, merged.max_col + 1) if col in cols]
@@ -400,18 +402,22 @@ def merge_workbooks(paths, template_path=None):
         workbook = template.parent
         header = find_header(template)
 
-    columns, destination = registration_fields(template, header, template.title)
-    template_width = max((*columns.values(), *destination.values()))
-    extra_id = "学号" not in columns and any("学号" in reg.columns for reg in registrations)
-    if extra_id:
-        columns["学号"] = template_width + 1
-    width = template_width + extra_id
+    template_columns, template_destination = registration_fields(template, header, template.title)
+    template_width = max((*template_columns.values(), *template_destination.values()))
+    id_col = template_columns.get("学号")
+    retained = [col for col in range(1, template_width + 1) if col != id_col]
+    col_map = {col: dest for dest, col in enumerate(retained, 1)}
+    columns = {field: col_map[col] for field, col in template_columns.items() if field != "学号"}
+    destination = {field: col_map[col] for field, col in template_destination.items()}
+    width = len(retained)
+    if columns["辅导员"] != width:
+        raise ValueError("模板中辅导员须为最后一个汇总字段，请用 Excel 或 WPS 对齐字段")
     header_row = header[0]
     last_prefix_row = header_row + 1
-    while last_prefix_row < template.max_row and is_example(template, last_prefix_row + 1, columns):
+    while last_prefix_row < template.max_row and is_example(template, last_prefix_row + 1, template_columns):
         last_prefix_row += 1
     first_body_row = last_prefix_row + 1
-    font_size = template.cell(first_body_row, columns["姓名"]).font.sz or 11
+    font_size = template.cell(first_body_row, template_columns["姓名"]).font.sz or 11
     body_dimension = template.row_dimensions.get(first_body_row)
     row_height = template.sheet_format.defaultRowHeight
     if body_dimension is not None and body_dimension.height is not None:
@@ -423,12 +429,20 @@ def merge_workbooks(paths, template_path=None):
     total.sheet_view.showGridLines = template.sheet_view.showGridLines
     total.sheet_view.zoomScale = template.sheet_view.zoomScale
     for key, dimension in template.column_dimensions.items():
+        first_col, last_col = dimension.min, dimension.max
+        if id_col is not None:
+            if first_col == last_col == id_col:
+                continue
+            first_col -= first_col > id_col
+            last_col -= last_col >= id_col
+            key = get_column_letter(first_col)
         result = total.column_dimensions[key]
-        for attribute in ("width", "min", "max", "hidden", "bestFit", "outlineLevel", "collapsed"):
+        result.min, result.max = first_col, last_col
+        for attribute in ("width", "hidden", "bestFit", "outlineLevel", "collapsed"):
             setattr(result, attribute, getattr(dimension, attribute))
         if dimension.has_style:
             copy_style(dimension, result)
-    paste_template(template, total, header_row, last_prefix_row, template_width, extra_id)
+    paste_template(template, total, header_row, last_prefix_row, template_width, col_map)
     if template_path is not None:
         copy_example_dates(registrations[0], total, range(header_row + 2, first_body_row), columns)
 
@@ -456,7 +470,13 @@ def merge_workbooks(paths, template_path=None):
             record = {"序号": serial, "班级": class_name, "姓名": name, "类型": kind}
             if issues:
                 other_issues.append({**record, "问题": issues})
-            if kind and kind not in EXEMPT_TYPES:
+            if kind == "回家":
+                for column in destination.values():
+                    cell = total.cell(target_row, column)
+                    if not isinstance(cell, MergedCell):
+                        cell.value = None
+                        cell.hyperlink = None
+            elif kind and kind not in EXEMPT_TYPES:
                 blanks = [
                     field for field, column in destination.items()
                     if not label(total.cell(target_row, column).value)
