@@ -156,8 +156,9 @@ def copy_style(source, target):
 
 
 def format_cell(cell, font_size=None):
+    bold = font_size is None
     font = copy(cell.font)
-    font.b = False
+    font.b = bold
     if font_size is not None:
         font.name = FONT_NAME
         font.sz = font_size
@@ -170,7 +171,7 @@ def format_cell(cell, font_size=None):
     if isinstance(cell.value, CellRichText):
         for part in cell.value:
             if isinstance(part, TextBlock):
-                part.font.b = False
+                part.font.b = bold
                 if font_size is not None:
                     part.font.rFont = FONT_NAME
                     part.font.sz = font_size
