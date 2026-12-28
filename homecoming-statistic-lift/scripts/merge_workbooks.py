@@ -452,6 +452,7 @@ def merge_workbooks(paths, template_path=None):
     reversed_dates = []
     counts = Counter()
     different_widths = []
+    stay_blank_columns = list(destination.values()) + [columns[field] for field in DATE_FIELDS]
     serial = 0
     row = first_body_row
     for registration in registrations:
@@ -472,7 +473,7 @@ def merge_workbooks(paths, template_path=None):
             if issues:
                 other_issues.append({**record, "问题": issues})
             if kind in EXEMPT_TYPES:
-                for column in destination.values():
+                for column in stay_blank_columns:
                     cell = total.cell(target_row, column)
                     if not isinstance(cell, MergedCell):
                         cell.value = None
