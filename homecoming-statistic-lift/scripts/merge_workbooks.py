@@ -332,6 +332,7 @@ def paste_students(registration, total, rows, fields, width, font_size):
     source = registration.sheet
     source_fields = registration.columns | registration.destination
     id_col = source_fields.get("学号")
+    advisor_col = source_fields["辅导员"]
     cols = {col: fields[field] for field, col in source_fields.items() if field not in ("假期去向", "学号")}
     for old_row, new_row in rows.items():
         for cell in source[old_row]:
@@ -353,6 +354,16 @@ def paste_students(registration, total, rows, fields, width, font_size):
     for merged in source.merged_cells.ranges:
         old_rows = range(merged.min_row, merged.max_row + 1)
         if merged.min_col == merged.max_col == id_col or not any(row in rows for row in old_rows):
+            continue
+        if merged.min_col <= advisor_col <= merged.max_col:
+            if merged.min_col != merged.max_col:
+                raise ValueError(f"{registration.source} 的辅导员合并区域 {merged} 跨列，请用 Excel 或 WPS 确认姓名归属")
+            advisor = source.cell(merged.min_row, advisor_col)
+            for old_row in range(merged.min_row + 1, merged.max_row + 1):
+                if old_row in rows:
+                    target = total.cell(rows[old_row], fields["辅导员"])
+                    copy_cell(advisor, target)
+                    format_cell(target, font_size)
             continue
         target_rows = [rows[row] for row in old_rows if row in rows]
         target_cols = [cols[col] for col in range(merged.min_col, merged.max_col + 1) if col in cols]
